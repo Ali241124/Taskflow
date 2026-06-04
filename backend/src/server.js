@@ -11,10 +11,25 @@ const { validateRequest, schemas } = require('./middleware/validation');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+const isProduction = process.env.NODE_ENV === 'production';
 
-// ─── Middleware ──────────────────────────────────────────────────────
+// ─── CORS ────────────────────────────────────────────────────────────
+// Supports multiple origins: local dev + deployed Firebase URL
+const allowedOrigins = [
+  'http://localhost:5173',
+  'http://localhost:4173',
+];
+if (process.env.FRONTEND_URL) {
+  allowedOrigins.push(process.env.FRONTEND_URL);
+}
+
 app.use(cors({
-  origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+  origin: (origin, callback) => {
+    // Allow requests with no origin (server-to-server, curl, Postman)
+    if (!origin) return callback(null, true);
+    if (allowedOrigins.includes(origin)) return callback(null, true);
+    callback(new Error(`CORS: origin '${origin}' not allowed`));
+  },
   credentials: true,
 }));
 app.use(express.json());
@@ -25,10 +40,13 @@ const sessionConfig = {
   resave: false,
   saveUninitialized: false,
   cookie: { 
-    secure: process.env.NODE_ENV === 'production', 
+    // In production (HTTPS via Firebase/Cloud Run): secure + sameSite none
+    // for cross-origin cookie forwarding through the CDN proxy.
+    // In local dev (HTTP): secure false + sameSite lax.
+    secure: isProduction,
     httpOnly: true, 
-    sameSite: 'lax', 
-    maxAge: 30 * 24 * 60 * 60 * 1000 
+    sameSite: isProduction ? 'none' : 'lax',
+    maxAge: 30 * 24 * 60 * 60 * 1000  // 30 days
   },
 };
 
@@ -421,7 +439,13 @@ app.get('/health', (req, res) => {
 });
 
 // ─── Start ──────────────────────────────────────────────────────────
-app.listen(PORT, () => {
-  console.log(`\n  ✨ TaskFlow Backend running on http://localhost:${PORT}`);
-  console.log(`  📦 Connected to PostgreSQL (via pool)`);
-});
+// Export app for Vercel Serverless Functions
+module.exports = app;
+
+// Only start the HTTP server in local development (not on Vercel)
+if (process.env.NODE_ENV !== 'production') {
+  app.listen(PORT, () => {
+    console.log(`\n  ✨ TaskFlow Backend running on http://localhost:${PORT}`);
+    console.log(`  📦 Connected to PostgreSQL (via pool)`);
+  });
+}
